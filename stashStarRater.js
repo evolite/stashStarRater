@@ -60,13 +60,22 @@
     if (res.errors?.length) throw new Error(JSON.stringify(res.errors));
     return res.data;
   }
+  var HOST_PANELS = ".sg-rate-pop";
+  function hostSetRating(el) {
+    const key = Object.keys(el).find((k) => k.startsWith("__reactFiber$"));
+    for (let fiber = key ? el[key] : null; fiber; fiber = fiber.return) {
+      const set = fiber.memoizedProps?.onSetRating;
+      if (typeof set === "function") return set;
+    }
+    return null;
+  }
   function inject(el) {
-    if (el.querySelector('input[name="ratingnumber"]')) return;
+    if (el.querySelector('input[name="ratingnumber"]') && !el.closest(HOST_PANELS)) return;
     const container = el.closest(".rating-stars") ?? (el.classList.contains("rating-number") ? el : null);
     if (!container || replaced.has(container)) return;
     replaced.add(container);
     const isDecimal = container.classList.contains("rating-number");
-    const valueEl = isDecimal ? container.querySelector("span") ?? container : el;
+    const valueEl = isDecimal ? container.querySelector("span, input") ?? container : el;
     if (isDecimal) {
       container.style.pointerEvents = "auto";
       Array.from(container.children).forEach((c) => c.style.display = "none");
@@ -202,15 +211,20 @@
       const prev = committed;
       committed = clearing ? 0 : v;
       show(committed);
+      const setRating = hostSetRating(container);
       const info = getInfo();
-      if (!info) return;
+      if (!setRating && !info) return;
       mutating = true;
       try {
-        const data = await gql(
-          `mutation($i:${info.cfg.input}!){${info.cfg.update}(input:$i){id}}`,
-          { i: { id: info.id, rating100: clearing ? null : ratingToSend } }
-        );
-        if (!data?.[info.cfg.update]) throw new Error("mutation returned no data");
+        if (setRating) {
+          await setRating(clearing ? null : ratingToSend);
+        } else if (info) {
+          const data = await gql(
+            `mutation($i:${info.cfg.input}!){${info.cfg.update}(input:$i){id}}`,
+            { i: { id: info.id, rating100: clearing ? null : ratingToSend } }
+          );
+          if (!data?.[info.cfg.update]) throw new Error("mutation returned no data");
+        }
         pendingRating = committed;
         pendingAttempts = 0;
       } catch (err) {
