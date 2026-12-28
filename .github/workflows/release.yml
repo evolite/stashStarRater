@@ -3,7 +3,7 @@ name: Release
 on:
   push:
     tags:
-      - "v*.*.*"
+      - 'v*.*.*'
   workflow_dispatch:
     inputs:
       bump:
@@ -21,108 +21,21 @@ jobs:
       contents: write # push the version bump, tag and create the release
       id-token: write # sign the build provenance
       attestations: write # store it
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "22"
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: latest
-
-      - name: Build
-        run: pnpm install --frozen-lockfile && pnpm run build
-
-      - name: Create zip
-        run: python3 -c "import zipfile; z=zipfile.ZipFile('stashStarRater.zip','w',zipfile.ZIP_DEFLATED); z.write('stashStarRater.yml'); z.write('stashStarRater.js'); z.close()"
-
-      - name: Compute sha256
-        id: sha
-        run: echo "hash=$(sha256sum stashStarRater.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-
-      - name: Parse version
-        id: ver
-        env:
-          BUMP: ${{ inputs.bump }}
-        run: |
-          # "Run workflow" raises the last version by the part chosen and tags it; a pushed tag is used as it is
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
-            last=$(git tag --list 'v*.*.*' --sort=-v:refname | head -1)
-            IFS=. read -r major minor patch <<< "${last:-v0.0.0}"
-            major=${major#v}
-            case "$BUMP" in
-              major) major=$((major + 1)); minor=0; patch=0 ;;
-              minor) minor=$((minor + 1)); patch=0 ;;
-              *) patch=$((patch + 1)) ;;
-            esac
-            tag="v$major.$minor.$patch"
-            awk -v head="## [${tag#v}]" 'index($0, head) == 1 { f = 1; next } f && /^## / { exit } f' RELEASE_NOTES.md > "$RUNNER_TEMP/notes.md"
-            grep -q '^### Highlights' "$RUNNER_TEMP/notes.md" || { echo "::error::RELEASE_NOTES.md needs a '## [${tag#v}]' section with '### Highlights'"; exit 1; }
-            git tag "$tag" && git push origin "$tag"
-          else
-            tag="$GITHUB_REF_NAME"
-          fi
-          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
-          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Sync version in yml
-        run: |
-          sed -i "s/^version: .*/version: ${{ steps.ver.outputs.version }}/" stashStarRater.yml
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git config user.name "github-actions[bot]"
-          git add stashStarRater.yml
-          git diff --staged --quiet || git commit -m "Bump version to v${{ steps.ver.outputs.version }}"
-          git push origin HEAD:main
-
-      # Signed proof that this zip was built here from this repo: gh attestation verify stashStarRater.zip -R evolite/stashStarRater
-      - name: Attest build provenance
-        id: attest
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: stashStarRater.zip
-
-      - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
-        run: |
-          cp "$BUNDLE" stashStarRater.zip.intoto.jsonl
-          gh release delete "$RELEASE_TAG" --yes 2>/dev/null || true
-          gh release create "$RELEASE_TAG" stashStarRater.zip stashStarRater.zip.intoto.jsonl --title "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md"
-
-      # The plugin index stays on Codeberg Pages so users never change their index URL.
-      - name: Update GitHub plugin index
-        uses: evolite/stash-index/publish@1b1e6f26ccc80d3fb6f97dd8de5362395df5a00a
-        with:
-          key: ${{ secrets.STASH_INDEX_KEY }}
-
-      - name: Update Codeberg plugin index
-        id: codeberg
-        continue-on-error: true
-        env:
-          VERSION: ${{ steps.ver.outputs.version }}
-          HASH: ${{ steps.sha.outputs.hash }}
-          TAG: ${{ env.RELEASE_TAG }}
-          CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
-        run: |
-          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git config --global user.name "github-actions[bot]"
-          git clone "https://surging9143:${CODEBERG_TOKEN}@codeberg.org/surging9143/pages.git" /tmp/pages
-          export DATE=$(date +"%Y-%m-%d %H:%M:%S")
-          export URL="https://github.com/evolite/stashStarRater/releases/download/${TAG}/stashStarRater.zip"
-          python3 .github/update_pages.py
-          cd /tmp/pages
-          git add index.yml
-          git diff --staged --quiet || git commit -m "Update stashStarRater to v${VERSION}"
-          git push
-
-      - name: Note a skipped Codeberg update
-        if: ${{ steps.codeberg.outcome == 'failure' }}
-        run: echo "::warning::The release is out, but the Codeberg index was not updated."
+    uses: evolite/stash-index/.github/workflows/plugin-release.yml@2dfb1ff46a89555a149eda00c1ba553182d5c983 # main
+    with:
+      id: "stashStarRater"
+      name: "Stash Star Rater"
+      description: "For those who want to rate scenes 1-10 stars without fussing with decimal numbers"
+      bump: ${{ inputs.bump }}
+      node: "22"
+      pnpm: true
+      check: |
+        pnpm install --frozen-lockfile
+        pnpm run build
+        node --check stashStarRater.js
+      version_files: "stashStarRater.yml"
+      build: "pnpm run build"
+      zip_files: "stashStarRater.yml stashStarRater.js"
+    secrets:
+      codeberg_token: ${{ secrets.CODEBERG_TOKEN }}
+      index_key: ${{ secrets.STASH_INDEX_KEY }}
